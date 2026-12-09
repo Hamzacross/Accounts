@@ -25,6 +25,7 @@ export interface ToolAdapter {
     removeProfile(profileName: string): Promise<void>;
 }
 export declare function maskSecret(secret: string): string;
+export declare function firstCliErrorLine(stderr: string, stdout: string, fallback: string): string;
 export declare function spawnCli(executable: string, args: string[], options?: any): import("child_process").SpawnSyncReturns<string>;
 export declare abstract class FileStateAdapter implements ToolAdapter {
     abstract readonly name: string;

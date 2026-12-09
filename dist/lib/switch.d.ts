@@ -11,7 +11,14 @@ type SelectOptions = {
 export interface SwitchUI {
     select(options: SelectOptions): Promise<string | symbol>;
     isCancel(value: unknown): boolean;
+    confirm(options: {
+        message: string;
+        initialValue?: boolean;
+        active?: string;
+        inactive?: string;
+    }): Promise<boolean | symbol>;
     spinner(): ReturnType<typeof p.spinner>;
 }
 export declare function runSwitch(adapters: ToolAdapter[], toolName?: string, profileName?: string, auto?: boolean, ui?: SwitchUI): Promise<void>;
+export declare function looksLikeExpiredCredential(message: string): boolean;
 export {};

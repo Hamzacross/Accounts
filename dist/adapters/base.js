@@ -3,6 +3,10 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ProfileStore } from '../lib/store.js';
 export function maskSecret(secret) { return secret.length <= 4 ? '••••' : `••••${secret.slice(-4)}`; }
+export function firstCliErrorLine(stderr, stdout, fallback) {
+    const output = `${stderr}\n${stdout}`.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+    return output.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || fallback;
+}
 export function spawnCli(executable, args, options = {}) {
     if (process.platform !== 'win32')
         return spawnSync(executable, args, options);

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promises as fs } from 'node:fs';
-import { FileStateAdapter, maskSecret, spawnCli } from './base.js';
+import { FileStateAdapter, firstCliErrorLine, maskSecret, spawnCli } from './base.js';
 import { readWindowsCredentials, writeWindowsCredential } from './windows-credential.js';
 const KEYRING_PAIRS = [
     { service: 'Supabase CLI', account: 'access-token', nativeTarget: 'Supabase CLI:access-token' },
@@ -230,7 +230,7 @@ export class SupabaseAdapter extends FileStateAdapter {
             return { ok: false, message: result.error.message };
         if (result.status === 0)
             return { ok: true, message: 'supabase projects list succeeded; stored credentials were accepted.' };
-        let message = (result.stderr || `supabase projects list exited with ${result.status}`).trim().split(/\r?\n/)[0];
+        let message = firstCliErrorLine(result.stderr || '', result.stdout || '', `supabase projects list exited with ${result.status}`);
         const secret = (await this.findCredential())?.token;
         if (secret)
             message = message.split(secret).join(maskSecret(secret));

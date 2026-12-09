@@ -5,9 +5,10 @@ type SelectOptions = { message: string; options: { value: string; label?: string
 export interface SwitchUI {
   select(options: SelectOptions): Promise<string | symbol>;
   isCancel(value: unknown): boolean;
+  confirm(options: { message: string; initialValue?: boolean; active?: string; inactive?: string }): Promise<boolean | symbol>;
   spinner(): ReturnType<typeof p.spinner>;
 }
-const defaultUI: SwitchUI = { select: (options) => p.select(options), isCancel: p.isCancel, spinner: p.spinner };
+const defaultUI: SwitchUI = { select: (options) => p.select(options), isCancel: p.isCancel, confirm: (options) => p.confirm(options), spinner: p.spinner };
 
 export async function runSwitch(
   adapters: ToolAdapter[],
@@ -61,11 +62,45 @@ export async function runSwitch(
       const identity = verification.identity ? ` (${verification.identity})` : '';
       spinner.stop(`Switched ${adapter.name} to "${selected}" — verified active session${identity}.`);
     } else {
-      spinner.stop(`Activated "${selected}", but verification failed: ${verification.message}`, 2);
-      process.exitCode = 1;
+      spinner.stop(`Switched to "${selected}", but verification failed: ${verification.message}`, 2);
+      if (!looksLikeExpiredCredential(verification.message)) {
+        process.exitCode = 1;
+        return;
+      }
+      const refresh = await ui.confirm({
+        message: `Saved token for '${selected}' appears expired or invalid. Re-authenticate '${selected}' now?`,
+        initialValue: true,
+        active: 'Y',
+        inactive: 'n',
+      });
+      if (ui.isCancel(refresh) || !refresh) {
+        process.exitCode = 1;
+        return;
+      }
+      const refreshSpinner = ui.spinner();
+      refreshSpinner.start(`Re-authenticating ${adapter.name} profile "${selected}"...`);
+      try {
+        await adapter.login();
+        await adapter.saveProfile(selected!);
+        const retried = await adapter.verify();
+        if (!retried.ok) {
+          refreshSpinner.stop(`Re-authentication completed, but verification failed: ${retried.message}`, 2);
+          process.exitCode = 1;
+          return;
+        }
+        const identity = retried.identity ? ` (${retried.identity})` : '';
+        refreshSpinner.stop(`Re-authenticated ${adapter.name} profile "${selected}" — verified active session${identity}.`);
+      } catch (error) {
+        refreshSpinner.stop(`Re-authentication failed for "${selected}": ${(error as Error).message}`, 2);
+        process.exitCode = 1;
+      }
     }
   } catch (error) {
     spinner.stop(`Failed to switch ${adapter.name} to "${selected}": ${(error as Error).message}`, 2);
     process.exitCode = 1;
   }
+}
+
+export function looksLikeExpiredCredential(message: string): boolean {
+  return /logged out|not logged in|unauthori[sz]ed|invalid (?:access )?token|token (?:has )?(?:expired|revoked|invalid)|expired token|revoked token|invalid jwt|jwt expired|authentication required|login required|session expired/i.test(message);
 }

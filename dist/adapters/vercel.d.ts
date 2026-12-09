@@ -1,4 +1,4 @@
-import { FileStateAdapter, type CredentialDiagnostic } from './base.js';
+import { FileStateAdapter, type CredentialDiagnostic, type VerificationResult } from './base.js';
 type KeyringEntry = {
     getPassword(): string | null;
     setPassword(password: string): void;
@@ -52,6 +52,7 @@ export declare class VercelAdapter extends FileStateAdapter {
     private writeCredentialFile;
     protected writeKeyring(entry: NonNullable<VercelProfile['keyring']>, token: string): Promise<void>;
     getCredentialDiagnostic(): Promise<CredentialDiagnostic>;
+    verify(): Promise<VerificationResult>;
     getCurrentIdentity(): Promise<string | undefined>;
 }
 export {};

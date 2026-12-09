@@ -21,6 +21,10 @@ export interface ToolAdapter {
   removeProfile(profileName: string): Promise<void>;
 }
 export function maskSecret(secret: string): string { return secret.length <= 4 ? '••••' : `••••${secret.slice(-4)}`; }
+export function firstCliErrorLine(stderr: string, stdout: string, fallback: string): string {
+  const output = `${stderr}\n${stdout}`.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+  return output.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || fallback;
+}
 export function spawnCli(executable: string, args: string[], options: any = {}) {
   if (process.platform !== 'win32') return spawnSync(executable, args, options);
   // Native CLIs installed by npm commonly resolve to .cmd shims on Windows.

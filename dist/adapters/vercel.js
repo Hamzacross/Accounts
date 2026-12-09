@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { readWindowsCredentials, writeWindowsCredential } from './windows-credential.js';
-import { FileStateAdapter, maskSecret, spawnCli } from './base.js';
+import { FileStateAdapter, firstCliErrorLine, maskSecret, spawnCli } from './base.js';
 const KEYRING_PAIRS = [
     { service: 'com.vercel.cli', account: 'vercel', target: 'com.vercel.cli' },
     { service: 'com.vercel.cli', account: 'token', target: 'com.vercel.cli:token' },
@@ -283,6 +283,20 @@ export class VercelAdapter extends FileStateAdapter {
             return { source: file.authPath, maskedToken: maskSecret(file.token) };
         const keyring = await this.findKeyringCredential();
         return keyring ? { source: keyring.source, maskedToken: maskSecret(keyring.token) } : { source: 'not found' };
+    }
+    async verify() {
+        const out = spawnCli(this.executable, ['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        if (out.error)
+            return { ok: false, message: out.error.message };
+        if (out.status === 0) {
+            const identity = (out.stdout || '').trim() || undefined;
+            return { ok: true, identity, message: identity ? `Authenticated as ${identity}` : 'vercel whoami succeeded.' };
+        }
+        let message = firstCliErrorLine(out.stderr || '', out.stdout || '', `vercel whoami exited with ${out.status ?? 'unknown'}`);
+        const secret = (await this.fileLocations())[0]?.token ?? (await this.findKeyringCredential())?.token;
+        if (secret)
+            message = message.split(secret).join(maskSecret(secret));
+        return { ok: false, message };
     }
     async getCurrentIdentity() {
         const out = spawnCli(this.executable, ['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });

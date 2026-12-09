@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ToolAdapter } from '../adapters/base.js';
-import { runSwitch, type SwitchUI } from './switch.js';
+import { looksLikeExpiredCredential, runSwitch, type SwitchUI } from './switch.js';
 
 function mockAdapter(name: string, profiles: string[], active: string | undefined) {
   const calls: string[] = [];
@@ -9,12 +9,12 @@ function mockAdapter(name: string, profiles: string[], active: string | undefine
     name,
     detect: () => true,
     hasAuthentication: async () => true,
-    login: async () => {},
-    saveProfile: async () => {},
+    login: async () => { calls.push('login'); },
+    saveProfile: async (profile: string) => { calls.push(`save:${profile}`); },
     activateProfile: async (profile: string) => { calls.push(`activate:${profile}`); },
     getCurrentIdentity: async () => undefined,
     getCredentialDiagnostic: async () => ({}),
-    verify: async () => { calls.push('verify'); return { ok: true, identity: `${name}-identity`, message: 'verified' }; },
+    verify: async (): Promise<{ ok: boolean; identity?: string; message: string }> => { calls.push('verify'); return { ok: true, identity: `${name}-identity`, message: 'verified' }; },
     getVersion: async () => '1.0.0',
     listProfiles: async () => profiles,
     getCurrentProfile: async () => active,
@@ -23,8 +23,9 @@ function mockAdapter(name: string, profiles: string[], active: string | undefine
   return { adapter, calls };
 }
 
-function fakeUI(choices: string[]) {
+function fakeUI(choices: string[], confirmations: boolean[] = []) {
   const selectedMenus: { message: string; options: { value: string; label?: string }[] }[] = [];
+  const confirmMessages: string[] = [];
   const spinnerCalls: string[] = [];
   const ui: SwitchUI = {
     select: async ({ message, options }) => {
@@ -34,13 +35,14 @@ function fakeUI(choices: string[]) {
       return choice;
     },
     isCancel: (value) => typeof value === 'symbol',
+    confirm: async ({ message }) => { confirmMessages.push(message); return confirmations.shift() ?? false; },
     spinner: () => ({
       start: (message) => { spinnerCalls.push(`start:${message}`); },
       stop: (message, code) => { spinnerCalls.push(`stop:${code ?? 0}:${message}`); },
       message: () => {},
     }),
   };
-  return { ui, selectedMenus, spinnerCalls };
+  return { ui, selectedMenus, confirmMessages, spinnerCalls };
 }
 
 test('top-level switch prompts for a tool and active-marked profile, then verifies under a spinner', async () => {
@@ -84,6 +86,47 @@ test('--auto switches to the other saved profile through the same spinner and ve
   assert.deepEqual(supabase.calls, ['activate:work', 'verify']);
   assert.equal(spinnerCalls[0], 'start:Switching supabase to work and verifying session...');
   assert.match(spinnerCalls[1] ?? '', /Switched supabase to "work" — verified active session/);
+});
+
+test('expired-token verification prompts once, relogs, replaces the saved profile, and verifies again', async () => {
+  const supabase = mockAdapter('supabase', ['work'], 'work');
+  const { ui, confirmMessages, spinnerCalls } = fakeUI([], [true]);
+  const previousExitCode = process.exitCode;
+  let attempts = 0;
+  supabase.adapter.verify = async () => {
+    supabase.calls.push('verify');
+    attempts += 1;
+    return attempts === 1
+      ? { ok: false, message: '> Logged out.' }
+      : { ok: true, identity: 'fresh-session', message: 'verified' };
+  };
+  try {
+    await runSwitch([supabase.adapter], 'supabase', 'work', false, ui);
+    assert.deepEqual(supabase.calls, ['activate:work', 'verify', 'login', 'save:work', 'verify']);
+    assert.deepEqual(confirmMessages, ["Saved token for 'work' appears expired or invalid. Re-authenticate 'work' now?"]);
+    assert.ok(spinnerCalls.includes('stop:2:Switched to "work", but verification failed: > Logged out.'));
+    assert.match(spinnerCalls.at(-1) ?? '', /Re-authenticated supabase profile "work" — verified active session/);
+    assert.equal(process.exitCode, previousExitCode);
+  } finally { process.exitCode = previousExitCode; }
+});
+
+test('non-auth verification errors are shown verbatim without offering re-authentication', async () => {
+  const vercel = mockAdapter('vercel', ['personal'], 'personal');
+  const { ui, confirmMessages, spinnerCalls } = fakeUI([]);
+  const previousExitCode = process.exitCode;
+  vercel.adapter.verify = async () => ({ ok: false, message: 'request timed out' });
+  try {
+    await runSwitch([vercel.adapter], 'vercel', 'personal', false, ui);
+    assert.deepEqual(confirmMessages, []);
+    assert.ok(spinnerCalls.includes('stop:2:Switched to "personal", but verification failed: request timed out'));
+    assert.equal(process.exitCode, 1);
+  } finally { process.exitCode = previousExitCode; }
+});
+
+test('expiration matcher recognizes auth failures but does not prompt for unrelated errors', () => {
+  assert.equal(looksLikeExpiredCredential('> Logged out.'), true);
+  assert.equal(looksLikeExpiredCredential('Invalid JWT: token expired'), true);
+  assert.equal(looksLikeExpiredCredential('Could not connect to the service'), false);
 });
 
 test('tool selection excludes tools with no saved profiles', async () => {
