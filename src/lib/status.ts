@@ -1,0 +1,41 @@
+import type { ToolAdapter } from '../adapters/base.js';
+
+function credentialBackend(tool: string, source?: string): string {
+  if (!source || source === 'not found') return 'not found';
+  if (/Windows Credential Manager/i.test(source)) return 'Windows Credential Manager';
+  if (/macOS Keychain/i.test(source)) return 'macOS Keychain';
+  if (/Linux Secret Service|keyutils/i.test(source)) return 'Linux Secret Service';
+  if (tool === 'vercel' || /auth\.json$/i.test(source)) return 'auth.json';
+  if (/^SUPABASE_ACCESS_TOKEN$/.test(source)) return 'environment variable';
+  return 'Supabase token file';
+}
+
+export async function renderStatus(adapters: ToolAdapter[], write: (line: string) => void = console.log): Promise<void> {
+  write('Accounts status');
+  for (const adapter of adapters) {
+    const installed = adapter.detect();
+    const version = installed ? await adapter.getVersion() : undefined;
+    const profiles = await adapter.listProfiles();
+    const active = await adapter.getCurrentProfile();
+    const toolTitle = `${adapter.name[0]!.toUpperCase()}${adapter.name.slice(1)}`;
+    write(`\n${toolTitle}${installed ? version ? ` (v${version.replace(/^v/i, '')})` : ' (installed)' : ' (not installed)'}`);
+    if (profiles.length) {
+      write('├─ Profiles');
+      profiles.forEach((name, index) => {
+        const isLast = index === profiles.length - 1;
+        const branch = isLast ? '└─' : '├─';
+        const marker = name === active ? '●' : '○';
+        const label = name === active ? `${name} (active)` : name;
+        const color = name === active ? (value: string) => `\u001b[32m${value}\u001b[0m` : (value: string) => `\u001b[2m${value}\u001b[0m`;
+        write(`${isLast ? '   ' : '│  '}${branch} ${color(`${marker} ${label}`)}`);
+      });
+    } else if (installed && await adapter.hasAuthentication()) {
+      write('└─ Signed in; no saved profiles. Run "accounts detect" to save this session.');
+    } else {
+      write(`└─ ${installed ? 'Not signed in' : 'CLI not found on PATH'}; run "accounts new ${adapter.name}" to add a profile.`);
+    }
+    const diagnostic = await adapter.getCredentialDiagnostic();
+    write(`   Credential storage: ${credentialBackend(adapter.name, diagnostic.source)}`);
+  }
+  write('\nRun "accounts switch" to change active profile or "accounts new" to add one.');
+}

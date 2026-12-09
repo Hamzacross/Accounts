@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import * as p from '@clack/prompts';
+import { SupabaseAdapter } from './adapters/supabase.js';
+import { VercelAdapter } from './adapters/vercel.js';
+import { ProfileStore, validateProfileName } from './lib/store.js';
+import { runSwitch } from './lib/switch.js';
+import { runRemove } from './lib/remove.js';
+import { renderStatus } from './lib/status.js';
+import type { ToolAdapter } from './adapters/base.js';
+
+const adapters: ToolAdapter[] = [new SupabaseAdapter(), new VercelAdapter()];
+const byName = new Map(adapters.map((adapter) => [adapter.name, adapter]));
+const store = new ProfileStore();
+const program = new Command();
+program.name('accounts').description('Manage accounts for developer command-line tools').version('1.0.0');
+program.action(async () => {
+  if (!(await store.hasConfig())) await initialize();
+  else await showStatus();
+});
+async function initialize(selectedTool?: string): Promise<void> {
+  const targets = selectedTool ? [adapterFor(selectedTool)] : adapters;
+  const found = targets.filter((adapter) => adapter.detect());
+  const foundNames = new Set(found.map((adapter) => adapter.name));
+  const detected = selectedTool
+    ? [...new Set([...(await store.getDetected()).filter((name) => name !== selectedTool), ...foundNames])]
+    : [...foundNames];
+  await store.setDetected(detected);
+  p.log.success(found.length ? `Detected CLIs: ${found.map((adapter) => adapter.name).join(', ')}` : (selectedTool ? `${selectedTool} CLI was not found on PATH.` : 'No supported CLIs found on PATH.'));
+  for (const adapter of found) {
+    if ((await adapter.listProfiles()).length) continue;
+    if (!(await adapter.hasAuthentication())) {
+      console.log(`${adapter.name} is installed but not logged in. Run "accounts ${adapter.name} login" or "accounts new ${adapter.name}".`);
+      continue;
+    }
+    const answer = await p.confirm({
+      message: `Detected an active ${adapter.name} session. Save it as the 'main' profile?`,
+      initialValue: true,
+    });
+    if (p.isCancel(answer) || !answer) continue;
+    await adapter.saveProfile('main');
+    p.log.success(`Saved and activated ${adapter.name} profile "main".`);
+  }
+}
+async function showStatus(): Promise<void> { await renderStatus(adapters); }
+function adapterFor(name: string): ToolAdapter {
+  const adapter = byName.get(name);
+  if (!adapter) throw new Error(`Unsupported tool "${name}". Supported tools: ${[...byName.keys()].join(', ')}.`);
+  return adapter;
+}
+async function promptProfileName(toolName: string): Promise<string> {
+  const answer = await p.text({ message: `Name this ${toolName} profile`, placeholder: 'personal or work', validate(value) { try { validateProfileName(value); } catch (error) { return (error as Error).message; } } });
+  if (p.isCancel(answer)) throw new Error('Cancelled.');
+  return validateProfileName(answer);
+}
+async function createProfile(adapter: ToolAdapter): Promise<void> {
+  const name = await promptProfileName(adapter.name);
+  if ((await adapter.listProfiles()).includes(name)) throw new Error(`${adapter.name} profile "${name}" already exists. Choose another name or remove it first.`);
+  if (!adapter.detect()) throw new Error(`${adapter.name} CLI was not found on PATH.`);
+  console.log(`Starting ${adapter.name} login. Complete its prompts, then the session will be saved as "${name}".`);
+  await adapter.login();
+  await adapter.saveProfile(name);
+  const result = await adapter.verify();
+  if (result.ok) p.log.success(`Saved and activated ${adapter.name} profile "${name}".`);
+  else {
+    console.warn(`Saved ${adapter.name} profile "${name}", but verification failed: ${result.message}`);
+    process.exitCode = 1;
+  }
+}
+async function promptAdapter(): Promise<ToolAdapter> {
+  const choice = await p.select({ message: 'Choose a CLI account type', options: adapters.map((adapter) => ({ value: adapter.name, label: adapter.name })) });
+  if (p.isCancel(choice)) throw new Error('Cancelled.');
+  return adapterFor(choice as string);
+}
+program.command('init [tool]').description('Scan PATH for supported CLIs; optionally limit to supabase or vercel').action(async (tool?: string) => initialize(tool));
+program.command('detect [tool]').alias('scan').description('Detect CLIs and offer to save active sessions; optionally limit to one tool').action(async (tool?: string) => initialize(tool));
+program.command('new [tool]').description('Create a profile: choose Supabase or Vercel, name it, then log in').action(async (tool?: string) => {
+  const adapter = tool ? adapterFor(tool) : await promptAdapter();
+  await createProfile(adapter);
+});
+program.command('doctor').description('Diagnose CLI availability and credential backends safely').action(async () => {
+  let failed = false;
+  for (const adapter of adapters) {
+    const installed = adapter.detect();
+    const version = installed ? await adapter.getVersion() : undefined;
+    const credential = await adapter.getCredentialDiagnostic();
+    console.log(`${adapter.name}: ${installed ? `installed${version ? ` (${version})` : ''}` : 'not found on PATH'}`);
+    if (!installed) failed = true;
+    console.log(`  Credential: ${credential.source ?? 'not found'}${credential.maskedToken ? ` [${credential.maskedToken}]` : ''}`);
+    if (credential.warning) console.warn(`  Warning: ${credential.warning}`);
+    if (installed) {
+      const result = await adapter.verify();
+      console.log(`  Verification: ${result.ok ? 'OK' : 'FAILED'} — ${result.message}`);
+      if (!result.ok) failed = true;
+    }
+  }
+  if (failed) process.exitCode = 1;
+});
+program.command('status').alias('list').description('Show installed tools, saved profiles, and credential backends').action(async () => showStatus());
+program.command('remove [tool] [profile]').description('Remove a saved profile; choose a tool/profile interactively when omitted').action(async (tool?: string, profile?: string) => runRemove(adapters, tool, profile));
+program.command('switch [tool] [profile]').description('Switch a saved account profile; choose a tool/profile interactively when omitted').option('--auto', 'Toggle between exactly two saved profiles').action(async (tool?: string, profile?: string, options: { auto?: boolean } = {}) => runSwitch(adapters, tool, profile, Boolean(options.auto)));
+for (const adapter of adapters) {
+  const tool = program.command(adapter.name).description(`Manage ${adapter.name} accounts`);
+  tool.command('login').description('Log in through the native CLI and save the session as a profile').action(async () => createProfile(adapter));
+  tool.command('switch [profile]').description('Switch account profile').option('--auto', 'Toggle between exactly two saved profiles').action(async (profile: string | undefined, options: { auto?: boolean }) => runSwitch([adapter], adapter.name, profile, Boolean(options.auto)));
+  tool.command('verify').description('Verify the active native CLI identity without changing credentials').action(async () => {
+    if (!adapter.detect()) throw new Error(`${adapter.name} CLI was not found on PATH.`);
+    const result = await adapter.verify();
+    if (result.ok) p.log.success(result.identity ? `Verified ${adapter.name} identity: ${result.identity}` : result.message);
+    else { p.log.error(result.message); process.exitCode = 1; }
+  });
+  tool.command('remove [profile]').description('Remove a saved profile; choose interactively when omitted').action(async (profile?: string) => runRemove([adapter], adapter.name, profile));
+  tool.command('logout').description('Remove the currently active saved profile').action(async () => {
+    const active = await adapter.getCurrentProfile();
+    if (!active) throw new Error(`No active saved ${adapter.name} profile.`);
+    await adapter.removeProfile(active); p.log.success(`Removed active profile "${active}" from accounts. Native CLI credentials were not erased.`);
+  });
+}
+program.addHelpCommand('help [command...]', 'Show help for a command');
+function commandReference(parent: Command, prefix: string): string[] {
+  return parent.commands.flatMap((child) => {
+    if (child.name() === 'help') return [];
+    const args = child.registeredArguments.map((arg) => arg.required ? `<${arg.name()}>` : `[${arg.name()}]`).join(' ');
+    const options = child.options.map((option) => option.flags).join(' ');
+    const usage = [child.name(), args, options].filter(Boolean).join(' ');
+    const line = `  ${prefix} ${usage} — ${child.description() || 'No description'}`;
+    return [line, ...commandReference(child, `${prefix} ${child.name()}`)];
+  });
+}
+program.addHelpText('after', `\nCommand reference:\n  accounts — show profile and login status\n${commandReference(program, 'accounts').join('\n')}\n\nUse "accounts help <command>" for command-specific options.`);
+program.showHelpAfterError();
+try { await program.parseAsync(process.argv); }
+catch (error) { p.log.error((error as Error).message); process.exitCode = 1; }

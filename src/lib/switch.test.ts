@@ -1,0 +1,95 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ToolAdapter } from '../adapters/base.js';
+import { runSwitch, type SwitchUI } from './switch.js';
+
+function mockAdapter(name: string, profiles: string[], active: string | undefined) {
+  const calls: string[] = [];
+  const adapter = {
+    name,
+    detect: () => true,
+    hasAuthentication: async () => true,
+    login: async () => {},
+    saveProfile: async () => {},
+    activateProfile: async (profile: string) => { calls.push(`activate:${profile}`); },
+    getCurrentIdentity: async () => undefined,
+    getCredentialDiagnostic: async () => ({}),
+    verify: async () => { calls.push('verify'); return { ok: true, identity: `${name}-identity`, message: 'verified' }; },
+    getVersion: async () => '1.0.0',
+    listProfiles: async () => profiles,
+    getCurrentProfile: async () => active,
+    removeProfile: async () => {},
+  } satisfies ToolAdapter;
+  return { adapter, calls };
+}
+
+function fakeUI(choices: string[]) {
+  const selectedMenus: { message: string; options: { value: string; label?: string }[] }[] = [];
+  const spinnerCalls: string[] = [];
+  const ui: SwitchUI = {
+    select: async ({ message, options }) => {
+      selectedMenus.push({ message, options });
+      const choice = choices.shift();
+      if (!choice) throw new Error('No test choice available.');
+      return choice;
+    },
+    isCancel: (value) => typeof value === 'symbol',
+    spinner: () => ({
+      start: (message) => { spinnerCalls.push(`start:${message}`); },
+      stop: (message, code) => { spinnerCalls.push(`stop:${code ?? 0}:${message}`); },
+      message: () => {},
+    }),
+  };
+  return { ui, selectedMenus, spinnerCalls };
+}
+
+test('top-level switch prompts for a tool and active-marked profile, then verifies under a spinner', async () => {
+  const supabase = mockAdapter('supabase', ['main', 'work'], 'work');
+  const vercel = mockAdapter('vercel', ['personal'], 'personal');
+  const { ui, selectedMenus, spinnerCalls } = fakeUI(['supabase', 'main']);
+
+  await runSwitch([supabase.adapter, vercel.adapter], undefined, undefined, false, ui);
+
+  assert.deepEqual(selectedMenus.map((menu) => menu.message), ['Choose a CLI tool to switch', 'Select supabase profile']);
+  assert.deepEqual(selectedMenus[0]?.options.map((option) => option.label), ['supabase (active: work)', 'vercel (active: personal)']);
+  assert.deepEqual(selectedMenus[1]?.options.map((option) => option.label), ['main', 'work (active)']);
+  assert.deepEqual(supabase.calls, ['activate:main', 'verify']);
+  assert.deepEqual(spinnerCalls, [
+    'start:Switching supabase to main and verifying session...',
+    'stop:0:Switched supabase to "main" — verified active session (supabase-identity).',
+  ]);
+  assert.deepEqual(vercel.calls, []);
+});
+
+test('tool-only switch prompts for a profile and direct tool/profile switch skips prompts', async () => {
+  const supabase = mockAdapter('supabase', ['main', 'work'], 'work');
+  const { ui, selectedMenus, spinnerCalls } = fakeUI(['main']);
+  await runSwitch([supabase.adapter], 'supabase', undefined, false, ui);
+  assert.deepEqual(selectedMenus.map((menu) => menu.message), ['Select supabase profile']);
+  assert.deepEqual(supabase.calls, ['activate:main', 'verify']);
+  assert.equal(spinnerCalls[0], 'start:Switching supabase to main and verifying session...');
+
+  const direct = mockAdapter('supabase', ['main', 'work'], 'work');
+  const noPrompt = fakeUI([]);
+  await runSwitch([direct.adapter], 'supabase', 'main', false, noPrompt.ui);
+  assert.deepEqual(noPrompt.selectedMenus, []);
+  assert.deepEqual(direct.calls, ['activate:main', 'verify']);
+});
+
+test('--auto switches to the other saved profile through the same spinner and verification path', async () => {
+  const supabase = mockAdapter('supabase', ['main', 'work'], 'main');
+  const { ui, selectedMenus, spinnerCalls } = fakeUI([]);
+  await runSwitch([supabase.adapter], 'supabase', undefined, true, ui);
+  assert.deepEqual(selectedMenus, []);
+  assert.deepEqual(supabase.calls, ['activate:work', 'verify']);
+  assert.equal(spinnerCalls[0], 'start:Switching supabase to work and verifying session...');
+  assert.match(spinnerCalls[1] ?? '', /Switched supabase to "work" — verified active session/);
+});
+
+test('tool selection excludes tools with no saved profiles', async () => {
+  const empty = mockAdapter('empty', [], undefined);
+  const vercel = mockAdapter('vercel', ['main'], 'main');
+  const { ui, selectedMenus } = fakeUI(['vercel', 'main']);
+  await runSwitch([empty.adapter, vercel.adapter], undefined, undefined, false, ui);
+  assert.deepEqual(selectedMenus[0]?.options.map((option) => option.value), ['vercel']);
+});
