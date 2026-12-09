@@ -1,6 +1,6 @@
 {
   "name": "accounts-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A universal account profile switcher for developer CLIs",
   "license": "MIT",
   "type": "module",
@@ -15,7 +15,7 @@
     "prebuild": "node scripts/clean-dist.js",
     "build": "tsc",
     "accounts": "node dist/index.js",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/lib/store.test.js dist-test/lib/switch.test.js dist-test/lib/remove.test.js dist-test/lib/status.test.js dist-test/adapters/supabase.test.js dist-test/adapters/windows-credential.test.js",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/lib/store.test.js dist-test/lib/switch.test.js dist-test/lib/remove.test.js dist-test/lib/status.test.js dist-test/adapters/supabase.test.js dist-test/adapters/vercel.test.js dist-test/adapters/windows-credential.test.js",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
