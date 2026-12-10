@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { firstCliErrorLine } from '../adapters/base.js';
 import type { ToolAdapter } from '../adapters/base.js';
 import { looksLikeExpiredCredential, runSwitch, type SwitchUI } from './switch.js';
 
@@ -121,6 +122,10 @@ test('non-auth verification errors are shown verbatim without offering re-authen
     assert.ok(spinnerCalls.includes('stop:2:Switched to "personal", but verification failed: request timed out'));
     assert.equal(process.exitCode, 1);
   } finally { process.exitCode = previousExitCode; }
+});
+
+test('CLI error extraction skips the Vercel version banner and retains the actual logout message', () => {
+  assert.equal(firstCliErrorLine('Vercel CLI 65.9.0 (Node.js 26.6.0)', '> Logged out.\n> Run vercel login.', 'fallback'), '> Logged out.');
 });
 
 test('expiration matcher recognizes auth failures but does not prompt for unrelated errors', () => {

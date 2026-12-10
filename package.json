@@ -1,6 +1,6 @@
 {
   "name": "accounts-cli",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "A universal account profile switcher for developer CLIs",
   "license": "MIT",
   "type": "module",

@@ -5,7 +5,9 @@ import { ProfileStore } from '../lib/store.js';
 export function maskSecret(secret) { return secret.length <= 4 ? '••••' : `••••${secret.slice(-4)}`; }
 export function firstCliErrorLine(stderr, stdout, fallback) {
     const output = `${stderr}\n${stdout}`.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
-    return output.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || fallback;
+    const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const meaningful = lines.filter((line) => !/^Vercel CLI \d/i.test(line));
+    return meaningful.find((line) => /logged out|not logged in|unauthori[sz]ed|invalid|expired|revoked|authentication|login required|token|forbidden|\b40[13]\b/i.test(line)) || meaningful[0] || lines[0] || fallback;
 }
 export function spawnCli(executable, args, options = {}) {
     if (process.platform !== 'win32')
