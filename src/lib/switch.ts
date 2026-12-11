@@ -60,7 +60,8 @@ export async function runSwitch(
     const verification = await adapter.verify();
     if (verification.ok) {
       const identity = verification.identity ? ` (${verification.identity})` : '';
-      spinner.stop(`Switched ${adapter.name} to "${selected}" — verified active session${identity}.`);
+      const hint = adapter.switchHint ? ` ${adapter.switchHint(selected!)}` : '';
+      spinner.stop(`Switched ${adapter.name} to "${selected}" — verified active session${identity}.${hint}`);
     } else {
       spinner.stop(`Switched to "${selected}", but verification failed: ${verification.message}`, 2);
       if (!looksLikeExpiredCredential(verification.message)) {
@@ -80,7 +81,8 @@ export async function runSwitch(
       const refreshSpinner = ui.spinner();
       refreshSpinner.start(`Re-authenticating ${adapter.name} profile "${selected}"...`);
       try {
-        await adapter.login();
+        if (adapter.reauthenticateProfile) await adapter.reauthenticateProfile(selected!);
+        else await adapter.login();
         await adapter.saveProfile(selected!);
         const retried = await adapter.verify();
         if (!retried.ok) {
@@ -102,5 +104,5 @@ export async function runSwitch(
 }
 
 export function looksLikeExpiredCredential(message: string): boolean {
-  return /logged out|not logged in|unauthori[sz]ed|invalid (?:access )?token|token (?:has )?(?:expired|revoked|invalid)|expired token|revoked token|invalid jwt|jwt expired|authentication required|login required|session expired/i.test(message);
+  return /logged out|not logged in|unauthori[sz]ed|invalid (?:access )?token|invalidclienttokenid|expiredtoken|token (?:has )?(?:expired|revoked|invalid)|expired token|revoked token|invalid jwt|jwt expired|sso session expired|authentication required|login required|session expired/i.test(message);
 }

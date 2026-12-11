@@ -10,8 +10,11 @@ export interface ToolAdapter {
   detect(): boolean;
   hasAuthentication(): Promise<boolean>;
   login(): Promise<void>;
+  loginProfile?(profileName: string): Promise<void>;
+  reauthenticateProfile?(profileName: string): Promise<void>;
   saveProfile(profileName: string): Promise<void>;
   activateProfile(profileName: string): Promise<void>;
+  switchHint?(profileName: string): string;
   getCurrentIdentity(): Promise<string | undefined>;
   getCredentialDiagnostic(): Promise<CredentialDiagnostic>;
   verify(): Promise<VerificationResult>;

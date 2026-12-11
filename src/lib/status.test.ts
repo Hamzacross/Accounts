@@ -26,6 +26,8 @@ test('status shows versions, active/inactive profiles, normalized storage and fo
   await renderStatus([
     adapter('supabase', ['work', 'personal'], 'work', 'Windows Credential Manager (Supabase CLI)') as ToolAdapter,
     adapter('vercel', ['main'], 'main', '/path/to/auth.json') as ToolAdapter,
+    adapter('cloudflare', ['client'], 'client', 'Wrangler native profile (client)') as ToolAdapter,
+    adapter('aws', ['work'], 'work', 'AWS named profile (work)') as ToolAdapter,
   ], (line) => lines.push(line));
   const output = lines.join('\n');
   assert.match(output, /Supabase \(v2\.115\.0\)/);
@@ -33,6 +35,8 @@ test('status shows versions, active/inactive profiles, normalized storage and fo
   assert.match(output, /○ personal/);
   assert.match(output, /Credential storage: Windows Credential Manager/);
   assert.match(output, /Credential storage: auth\.json/);
+  assert.match(output, /Credential storage: Wrangler native auth profile/);
+  assert.match(output, /Credential storage: AWS named profile/);
   assert.match(output, /Run "accounts switch" to change active profile or "accounts new" to add one/);
   assert.equal(output.includes('/path/to/auth.json'), false);
 });

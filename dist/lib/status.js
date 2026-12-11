@@ -9,6 +9,10 @@ function credentialBackend(tool, source) {
         return 'Linux Secret Service';
     if (tool === 'vercel' || /auth\.json$/i.test(source))
         return 'auth.json';
+    if (tool === 'cloudflare' || /Wrangler native profile/i.test(source))
+        return 'Wrangler native auth profile';
+    if (tool === 'aws' || /AWS named profile/i.test(source))
+        return 'AWS named profile';
     if (/^SUPABASE_ACCESS_TOKEN$/.test(source))
         return 'environment variable';
     return 'Supabase token file';

@@ -3,13 +3,15 @@ import { Command } from 'commander';
 import * as p from '@clack/prompts';
 import { SupabaseAdapter } from './adapters/supabase.js';
 import { VercelAdapter } from './adapters/vercel.js';
+import { CloudflareAdapter } from './adapters/cloudflare.js';
+import { AwsAdapter } from './adapters/aws.js';
 import { ProfileStore, validateProfileName } from './lib/store.js';
 import { runSwitch } from './lib/switch.js';
 import { runRemove } from './lib/remove.js';
 import { renderStatus } from './lib/status.js';
 import type { ToolAdapter } from './adapters/base.js';
 
-const adapters: ToolAdapter[] = [new SupabaseAdapter(), new VercelAdapter()];
+const adapters: ToolAdapter[] = [new SupabaseAdapter(), new VercelAdapter(), new CloudflareAdapter(), new AwsAdapter()];
 const byName = new Map(adapters.map((adapter) => [adapter.name, adapter]));
 const store = new ProfileStore();
 const program = new Command();
@@ -58,7 +60,8 @@ async function createProfile(adapter: ToolAdapter): Promise<void> {
   if ((await adapter.listProfiles()).includes(name)) throw new Error(`${adapter.name} profile "${name}" already exists. Choose another name or remove it first.`);
   if (!adapter.detect()) throw new Error(`${adapter.name} CLI was not found on PATH.`);
   console.log(`Starting ${adapter.name} login. Complete its prompts, then the session will be saved as "${name}".`);
-  await adapter.login();
+  if (adapter.loginProfile) await adapter.loginProfile(name);
+  else await adapter.login();
   await adapter.saveProfile(name);
   const result = await adapter.verify();
   if (result.ok) p.log.success(`Saved and activated ${adapter.name} profile "${name}".`);
@@ -72,9 +75,9 @@ async function promptAdapter(): Promise<ToolAdapter> {
   if (p.isCancel(choice)) throw new Error('Cancelled.');
   return adapterFor(choice as string);
 }
-program.command('init [tool]').description('Scan PATH for supported CLIs; optionally limit to supabase or vercel').action(async (tool?: string) => initialize(tool));
+program.command('init [tool]').description('Scan PATH for supported CLIs; optionally limit to one tool').action(async (tool?: string) => initialize(tool));
 program.command('detect [tool]').alias('scan').description('Detect CLIs and offer to save active sessions; optionally limit to one tool').action(async (tool?: string) => initialize(tool));
-program.command('new [tool]').description('Create a profile: choose Supabase or Vercel, name it, then log in').action(async (tool?: string) => {
+program.command('new [tool]').description('Create a profile: choose a supported CLI, name it, then log in or configure it').action(async (tool?: string) => {
   const adapter = tool ? adapterFor(tool) : await promptAdapter();
   await createProfile(adapter);
 });

@@ -4,9 +4,9 @@
 [![npm downloads](https://img.shields.io/npm/dm/accounts-cli.svg)](https://www.npmjs.com/package/accounts-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Switch between multiple Supabase, Vercel, and developer CLI accounts in seconds—just like `gh auth switch`.
+Manage multiple Supabase, Vercel, Cloudflare Wrangler, and AWS CLI accounts in one place.
 
-`accounts` stores named profiles and switches the credentials used by your native CLIs. It supports Windows and Linux.
+`accounts` manages named profiles and native authentication for your CLIs. Cloudflare uses Wrangler's native, directory-scoped auth profiles. AWS uses existing AWS CLI named profiles and records a selection without copying or modifying AWS credentials; set `AWS_PROFILE=<name>` in the shell running AWS commands to select it. It supports Windows and Linux.
 
 ## Quick Start
 
@@ -56,7 +56,7 @@ The profile names and versions above are illustrative.
 | `accounts list` | Alias for `accounts status` |
 | `accounts status` | Show CLI versions, saved profiles, active profile, and credential storage |
 | `accounts switch` | Interactively choose a tool and profile |
-| `accounts switch <tool>` | Choose a profile for `supabase` or `vercel` |
+| `accounts switch <tool>` | Choose a profile for `supabase`, `vercel`, `cloudflare`, or `aws` |
 | `accounts switch <tool> <profile>` | Switch directly and verify the native session |
 | `accounts new [tool]` | Create a profile and authenticate with the native CLI |
 | `accounts remove [tool] [profile]` | Interactively or directly remove a saved profile |
@@ -66,11 +66,11 @@ The profile names and versions above are illustrative.
 | `accounts <tool> login` | Log in natively and save the session to a named profile |
 | `accounts <tool> switch [profile]` | Switch using the same selection, spinner, and verification flow |
 
-`<tool>` is currently `supabase` or `vercel`. Supabase verification runs `supabase projects list`; Vercel verification runs `vercel whoami`.
+`<tool>` is `supabase`, `vercel`, `cloudflare`, or `aws`. Supabase verification runs `supabase projects list`; Vercel uses `vercel whoami`; Cloudflare delegates profile management to `wrangler auth` and binds the selection to the current directory; AWS verifies an existing named profile with `aws sts get-caller-identity --profile <name>`. AWS switching does not modify the parent shell: use `AWS_PROFILE=<name> aws ...` for subsequent commands.
 
 ## Security and Privacy
 
-- Credentials and profiles remain local. Supabase credentials are read from the supported OS keychain or the native CLI token file; Vercel credentials are read from its local `auth.json`.
+- Credentials and profiles remain local. Supabase credentials are read from the supported OS keychain or native token file; Vercel credentials from its local `auth.json`; Cloudflare profiles remain in Wrangler's native auth store; AWS named profiles remain in the AWS CLI config and credentials files.
 - Windows uses Credential Manager when the standard keyring lookup does not find the Supabase credential. Linux uses the available keyring backend or the CLI token file.
 - Profile snapshots and credential backups are stored under the local `~/.accounts/` directory. Backups are created before switching overwrites an existing credential.
 - Secrets are masked in diagnostics. Credential file paths are normalized in the status display.
@@ -78,7 +78,7 @@ The profile names and versions above are illustrative.
 
 ## Contributing: Add a CLI Adapter
 
-1. Add an adapter under `src/adapters/` implementing `ToolAdapter` from `src/adapters/base.ts`. Extend `FileStateAdapter` when the CLI stores its state in a file; override credential import/export for keychain-backed tools.
+1. Add an adapter under `src/adapters/` implementing `ToolAdapter` from `src/adapters/base.ts`. Extend `FileStateAdapter` when the CLI stores its state in a file; use the native profile API where available.
 2. Give it a stable `name`, executable, login arguments, state discovery, profile import/export, diagnostics, and a safe native verification check.
 3. Register the adapter in the `adapters` list in `src/index.ts` and cover discovery, switching, masking, and failures with tests under `src/`.
 4. Run `npm install`, `npm run build`, and `npm test` before opening a pull request.
