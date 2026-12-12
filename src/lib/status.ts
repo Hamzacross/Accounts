@@ -17,10 +17,11 @@ export async function renderStatus(adapters: ToolAdapter[], write: (line: string
   for (const adapter of adapters) {
     const installed = adapter.detect();
     const version = installed ? await adapter.getVersion() : undefined;
-    const profiles = await adapter.listProfiles();
-    const active = await adapter.getCurrentProfile();
     const toolTitle = `${adapter.name[0]!.toUpperCase()}${adapter.name.slice(1)}`;
     write(`\n${toolTitle}${installed ? version ? ` (v${version.replace(/^v/i, '')})` : ' (installed)' : ' (not installed)'}`);
+    if (!installed) continue;
+    const profiles = await adapter.listProfiles();
+    const active = await adapter.getCurrentProfile();
     if (profiles.length) {
       write('├─ Profiles');
       profiles.forEach((name, index) => {

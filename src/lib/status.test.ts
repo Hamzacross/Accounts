@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import type { ToolAdapter } from '../adapters/base.js';
 import { renderStatus } from './status.js';
 
-function adapter(name: string, profiles: string[], active: string | undefined, source: string) {
+function adapter(name: string, profiles: string[], active: string | undefined, source: string, installed = true) {
   return {
     name,
-    detect: () => true,
+    detect: () => installed,
     hasAuthentication: async () => true,
     unprofiledAuthHint: name === 'cloudflare' ? () => 'Run "accounts detect" to create a named Cloudflare profile.' : undefined,
     login: async () => {},
@@ -21,6 +21,14 @@ function adapter(name: string, profiles: string[], active: string | undefined, s
     removeProfile: async () => {},
   } satisfies ToolAdapter;
 }
+
+test('uninstalled tools only show the not-installed label', async () => {
+  const lines: string[] = [];
+  await renderStatus([adapter('aws', [], undefined, 'not found', false) as ToolAdapter], (line) => lines.push(line));
+  const output = lines.join('\n');
+  assert.match(output, /Aws \(not installed\)/);
+  assert.doesNotMatch(output, /CLI not found on PATH|accounts new aws|Credential storage: not found/);
+});
 
 test('Cloudflare status uses accurate named-profile setup guidance', async () => {
   const lines: string[] = [];
