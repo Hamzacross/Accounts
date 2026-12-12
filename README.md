@@ -4,9 +4,9 @@
 [![npm downloads](https://img.shields.io/npm/dm/accounts-cli.svg)](https://www.npmjs.com/package/accounts-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Manage multiple Supabase, Vercel, Cloudflare Wrangler, and AWS CLI accounts in one place.
+Manage multiple Supabase, Vercel, Cloudflare, and AWS CLI accounts in one place.
 
-`accounts` manages named profiles and native authentication for your CLIs. Cloudflare uses Wrangler's native, directory-scoped auth profiles. AWS uses existing AWS CLI named profiles and records a selection without copying or modifying AWS credentials; set `AWS_PROFILE=<name>` in the shell running AWS commands to select it. It supports Windows and Linux.
+`accounts` manages named profiles and native authentication for your CLIs. Cloudflare uses native, directory-scoped profiles. AWS uses existing AWS CLI named profiles and records a selection without copying or modifying AWS credentials; set `AWS_PROFILE=<name>` in the shell running AWS commands to select it. It supports Windows and Linux.
 
 ## Quick Start
 
@@ -18,7 +18,7 @@ npm install -g accounts-cli
 npx accounts-cli
 ```
 
-Requires Node.js 22.19 or newer. Wrangler is installed as a dependency; `accounts` uses that bundled CLI when a global `wrangler` is unavailable.
+Requires Node.js 22.19 or newer. The Cloudflare command-line support is bundled, so no separate Cloudflare CLI installation is required.
 
 On first launch, `accounts` detects supported CLIs and offers to save an existing authenticated session. Create another profile with `accounts new`.
 
@@ -68,11 +68,11 @@ The profile names and versions above are illustrative.
 | `accounts <tool> login` | Log in natively and save the session to a named profile |
 | `accounts <tool> switch [profile]` | Switch using the same selection, spinner, and verification flow |
 
-`<tool>` is `supabase`, `vercel`, `cloudflare`, or `aws`. Supabase verification runs `supabase projects list`; Vercel uses `vercel whoami`; Cloudflare delegates profile management to `wrangler auth` and binds the selection to the current directory; AWS verifies an existing named profile with `aws sts get-caller-identity --profile <name>`. AWS switching does not modify the parent shell: use `AWS_PROFILE=<name> aws ...` for subsequent commands.
+`<tool>` is `supabase`, `vercel`, `cloudflare`, or `aws`. Supabase verification runs `supabase projects list`; Vercel uses `vercel whoami`; Cloudflare manages named profiles and binds the selection to the current directory; AWS verifies an existing named profile with `aws sts get-caller-identity --profile <name>`. AWS switching does not modify the parent shell: use `AWS_PROFILE=<name> aws ...` for subsequent commands.
 
 ## Security and Privacy
 
-- Credentials and profiles remain local. Supabase credentials are read from the supported OS keychain or native token file; Vercel credentials from its local `auth.json`; Cloudflare profiles remain in Wrangler's native auth store; AWS named profiles remain in the AWS CLI config and credentials files.
+- Credentials and profiles remain local. Supabase credentials are read from the supported OS keychain or native token file; Vercel credentials from its local `auth.json`; Cloudflare profiles remain in the native Cloudflare auth store; AWS named profiles remain in the AWS CLI config and credentials files.
 - Windows uses Credential Manager when the standard keyring lookup does not find the Supabase credential. Linux uses the available keyring backend or the CLI token file.
 - Profile snapshots and credential backups are stored under the local `~/.accounts/` directory. Backups are created before switching overwrites an existing credential.
 - Secrets are masked in diagnostics. Credential file paths are normalized in the status display.

@@ -7,7 +7,7 @@ function credentialBackend(tool: string, source?: string): string {
   if (/Linux Secret Service|keyutils/i.test(source)) return 'Linux Secret Service';
   if (/^(SUPABASE_ACCESS_TOKEN|CLOUDFLARE_API_TOKEN|CLOUDFLARE_API_KEY \+ CLOUDFLARE_EMAIL)$/.test(source)) return 'environment variable';
   if (tool === 'vercel' || /auth\.json$/i.test(source)) return 'auth.json';
-  if (tool === 'cloudflare' || /Wrangler native profile/i.test(source)) return 'Wrangler native auth profile';
+  if (tool === 'cloudflare' || /Cloudflare CLI profile/i.test(source)) return 'Cloudflare CLI profile';
   if (tool === 'aws' || /AWS named profile/i.test(source)) return 'AWS named profile';
   return 'Supabase token file';
 }
@@ -32,7 +32,8 @@ export async function renderStatus(adapters: ToolAdapter[], write: (line: string
         write(`${isLast ? '   ' : '│  '}${branch} ${color(`${marker} ${label}`)}`);
       });
     } else if (installed && await adapter.hasAuthentication()) {
-      write('└─ Signed in; no saved profiles. Run "accounts detect" to save this session.');
+      const hint = adapter.unprofiledAuthHint?.() ?? 'Run "accounts detect" to save this session.';
+      write(`└─ Signed in; no saved profiles. ${hint}`);
     } else {
       write(`└─ ${installed ? 'Not signed in' : 'CLI not found on PATH'}; run "accounts new ${adapter.name}" to add a profile.`);
     }

@@ -11,6 +11,9 @@ export declare class CloudflareAdapter implements ToolAdapter {
     login(): Promise<void>;
     loginProfile(profileName: string): Promise<void>;
     reauthenticateProfile(profileName: string): Promise<void>;
+    detectedProfilePrompt(profileName: string): string;
+    unprofiledAuthHint(): string;
+    saveDetectedProfile(profileName: string): Promise<void>;
     private parseProfiles;
     listProfiles(): Promise<string[]>;
     saveProfile(profileName: string): Promise<void>;

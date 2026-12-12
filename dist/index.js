@@ -37,12 +37,15 @@ async function initialize(selectedTool) {
             continue;
         }
         const answer = await p.confirm({
-            message: `Detected an active ${adapter.name} session. Save it as the 'main' profile?`,
+            message: adapter.detectedProfilePrompt?.('main') ?? `Detected an active ${adapter.name} session. Save it as the 'main' profile?`,
             initialValue: true,
         });
         if (p.isCancel(answer) || !answer)
             continue;
-        await adapter.saveProfile('main');
+        if (adapter.saveDetectedProfile)
+            await adapter.saveDetectedProfile('main');
+        else
+            await adapter.saveProfile('main');
         p.log.success(`Saved and activated ${adapter.name} profile "main".`);
     }
 }

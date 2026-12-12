@@ -9,6 +9,9 @@ export interface ToolAdapter {
   readonly name: string;
   detect(): boolean;
   hasAuthentication(): Promise<boolean>;
+  detectedProfilePrompt?(profileName: string): string;
+  unprofiledAuthHint?(): string;
+  saveDetectedProfile?(profileName: string): Promise<void>;
   login(): Promise<void>;
   loginProfile?(profileName: string): Promise<void>;
   reauthenticateProfile?(profileName: string): Promise<void>;

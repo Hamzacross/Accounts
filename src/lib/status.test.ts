@@ -8,6 +8,7 @@ function adapter(name: string, profiles: string[], active: string | undefined, s
     name,
     detect: () => true,
     hasAuthentication: async () => true,
+    unprofiledAuthHint: name === 'cloudflare' ? () => 'Run "accounts detect" to create a named Cloudflare profile.' : undefined,
     login: async () => {},
     saveProfile: async () => {},
     activateProfile: async () => {},
@@ -20,6 +21,14 @@ function adapter(name: string, profiles: string[], active: string | undefined, s
     removeProfile: async () => {},
   } satisfies ToolAdapter;
 }
+
+test('Cloudflare status uses accurate named-profile setup guidance', async () => {
+  const lines: string[] = [];
+  await renderStatus([adapter('cloudflare', [], undefined, 'Cloudflare CLI profile store') as ToolAdapter], (line) => lines.push(line));
+  const output = lines.join('\n');
+  assert.match(output, /Signed in; no saved profiles\. Run "accounts detect" to create a named Cloudflare profile\./);
+  assert.doesNotMatch(output, /Wrangler/i);
+});
 
 test('status shows versions, active/inactive profiles, normalized storage and footer hint', async () => {
   const lines: string[] = [];
@@ -35,7 +44,7 @@ test('status shows versions, active/inactive profiles, normalized storage and fo
   assert.match(output, /○ personal/);
   assert.match(output, /Credential storage: Windows Credential Manager/);
   assert.match(output, /Credential storage: auth\.json/);
-  assert.match(output, /Credential storage: Wrangler native auth profile/);
+  assert.match(output, /Credential storage: Cloudflare CLI profile/);
   assert.match(output, /Credential storage: AWS named profile/);
   assert.match(output, /Run "accounts switch" to change active profile or "accounts new" to add one/);
   assert.equal(output.includes('/path/to/auth.json'), false);

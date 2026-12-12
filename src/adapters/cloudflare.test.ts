@@ -2,7 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudflareAdapter, parseWranglerProfiles } from './cloudflare.js';
 
-test('bundled Wrangler is executable through the Cloudflare adapter', async () => {
+test('default-session detection explains named Cloudflare profile creation without exposing implementation details', () => {
+  const prompt = new CloudflareAdapter().detectedProfilePrompt('main');
+  assert.match(prompt, /Cloudflare session/);
+  assert.match(prompt, /Create profile "main"/);
+  assert.doesNotMatch(prompt, /wrangler/i);
+});
+
+test('bundled Cloudflare CLI is executable through the adapter', async () => {
   const adapter = new CloudflareAdapter();
   assert.equal(adapter.detect(), true);
   assert.match(await adapter.getVersion() ?? '', /^4\./);
