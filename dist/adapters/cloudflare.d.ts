@@ -1,5 +1,5 @@
 import { type CredentialDiagnostic, type ToolAdapter, type VerificationResult } from './base.js';
-export declare function parseWranglerProfiles(output: string): string[];
+export declare function parseCloudflareProfiles(output: string): string[];
 export declare class CloudflareAdapter implements ToolAdapter {
     readonly name = "cloudflare";
     private readonly executable;
@@ -7,6 +7,8 @@ export declare class CloudflareAdapter implements ToolAdapter {
     private readonly store;
     private run;
     detect(): boolean;
+    private nativeProfiles;
+    private identity;
     hasAuthentication(): Promise<boolean>;
     login(): Promise<void>;
     loginProfile(profileName: string): Promise<void>;
@@ -14,7 +16,6 @@ export declare class CloudflareAdapter implements ToolAdapter {
     detectedProfilePrompt(profileName: string): string;
     unprofiledAuthHint(): string;
     saveDetectedProfile(profileName: string): Promise<void>;
-    private parseProfiles;
     listProfiles(): Promise<string[]>;
     saveProfile(profileName: string): Promise<void>;
     activateProfile(profileName: string): Promise<void>;

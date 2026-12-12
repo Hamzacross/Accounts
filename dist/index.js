@@ -30,8 +30,14 @@ async function initialize(selectedTool) {
     await store.setDetected(detected);
     p.log.success(found.length ? `Detected CLIs: ${found.map((adapter) => adapter.name).join(', ')}` : (selectedTool ? `${selectedTool} CLI was not found on PATH.` : 'No supported CLIs found on PATH.'));
     for (const adapter of found) {
-        if ((await adapter.listProfiles()).length)
+        const profiles = await adapter.listProfiles();
+        if (profiles.length) {
+            if (adapter.saveDetectedProfile && profiles.includes('main') && !(await adapter.getCurrentProfile())) {
+                await adapter.saveProfile('main');
+                p.log.success(`Activated existing ${adapter.name} profile "main".`);
+            }
             continue;
+        }
         if (!(await adapter.hasAuthentication())) {
             console.log(`${adapter.name} is installed but not logged in. Run "accounts ${adapter.name} login" or "accounts new ${adapter.name}".`);
             continue;

@@ -1,32 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CloudflareAdapter, parseWranglerProfiles } from './cloudflare.js';
+import { CloudflareAdapter, parseCloudflareProfiles } from './cloudflare.js';
 
-test('default-session detection explains named Cloudflare profile creation without exposing implementation details', () => {
+test('Cloudflare profile detection explains adding the current sign-in without exposing implementation details', () => {
   const prompt = new CloudflareAdapter().detectedProfilePrompt('main');
-  assert.match(prompt, /Cloudflare session/);
-  assert.match(prompt, /Create profile "main"/);
+  assert.match(prompt, /active Cloudflare sign-in/);
+  assert.match(prompt, /Add it as the "main" profile/);
   assert.doesNotMatch(prompt, /wrangler/i);
 });
 
 test('bundled Cloudflare CLI is executable through the adapter', async () => {
   const adapter = new CloudflareAdapter();
   assert.equal(adapter.detect(), true);
-  assert.match(await adapter.getVersion() ?? '', /^4\./);
-  assert.deepEqual(await adapter.listProfiles(), []);
+  assert.match(await adapter.getVersion() ?? '', /^1\./);
 });
 
-test('Wrangler profile parser extracts names and ignores headings, bindings, and paths', () => {
-  const output = `Wrangler authentication profiles\n\nProfiles\n  ● work  /projects/work\n  ○ client-a  /projects/client-a\n  default\n`;
-  assert.deepEqual(parseWranglerProfiles(output), ['client-a', 'default', 'work']);
+test('Cloudflare profile parser reads JSON and omits the built-in default profile', () => {
+  const output = JSON.stringify([
+    { name: 'default', boundDirectories: [] },
+    { name: 'work', boundDirectories: ['C:/projects/work'] },
+    { name: 'client-a', boundDirectories: [] },
+  ]);
+  assert.deepEqual(parseCloudflareProfiles(output), ['client-a', 'work']);
 });
 
-test('Wrangler profile parser handles the real no-profiles response without inventing a profile', () => {
-  const output = ` ⛅️ wrangler 4.173.1\n────────────────────\n▲ [WARNING] auth list is experimental\n\nNo profiles found. Run wrangler login to get started.`;
-  assert.deepEqual(parseWranglerProfiles(output), []);
-});
-
-test('Wrangler profile parser strips ANSI codes and rejects unsafe names', () => {
-  const output = '\u001b[32m  ✔ valid_name\u001b[0m\n  ../outside\n  no profiles found';
-  assert.deepEqual(parseWranglerProfiles(output), ['valid_name']);
+test('Cloudflare profile parser rejects invalid or unsafe data', () => {
+  assert.deepEqual(parseCloudflareProfiles('not json'), []);
+  assert.deepEqual(parseCloudflareProfiles(JSON.stringify([{ name: '../outside' }, { name: 7 }])), []);
 });

@@ -7,7 +7,7 @@ function credentialBackend(tool, source) {
         return 'macOS Keychain';
     if (/Linux Secret Service|keyutils/i.test(source))
         return 'Linux Secret Service';
-    if (/^(SUPABASE_ACCESS_TOKEN|CLOUDFLARE_API_TOKEN|CLOUDFLARE_API_KEY \+ CLOUDFLARE_EMAIL)$/.test(source))
+    if (/^(SUPABASE_ACCESS_TOKEN|CLOUDFLARE_API_TOKEN|CLOUDFLARE_AUTH_PROFILE|CLOUDFLARE_API_KEY \+ CLOUDFLARE_EMAIL)$/.test(source))
         return 'environment variable';
     if (tool === 'vercel' || /auth\.json$/i.test(source))
         return 'auth.json';

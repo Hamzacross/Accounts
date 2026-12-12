@@ -18,7 +18,7 @@ npm install -g accounts-cli
 npx accounts-cli
 ```
 
-Requires Node.js 22.19 or newer. The Cloudflare command-line support is bundled, so no separate Cloudflare CLI installation is required.
+Requires Node.js `^22.23.0`, `^24.22.0`, or `^26.12.0` for the bundled Cloudflare CLI. No separate Cloudflare CLI installation is required.
 
 On first launch, `accounts` detects supported CLIs and offers to save an existing authenticated session. Create another profile with `accounts new`.
 

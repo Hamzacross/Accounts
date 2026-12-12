@@ -5,38 +5,58 @@ import { ProfileStore } from '../lib/store.js';
 import { firstCliErrorLine, spawnCli, type CredentialDiagnostic, type ToolAdapter, type VerificationResult } from './base.js';
 
 const PROFILE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const DEFAULT_ALIAS = 'cloudflare-default-profile-v1';
+const NAMED_PROFILE = 'cloudflare-named-profile-v1';
 
-export function parseWranglerProfiles(output: string): string[] {
-  const lines = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/);
-  const profiles = new Set<string>();
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || /^(profiles?|directories|bindings?|name|wrangler\b|authentication\b|no\b|─+|┌|└|├|┬|┴|┼)/i.test(trimmed) || /wrangler login|run .*get started/i.test(trimmed)) continue;
-    const candidate = trimmed.replace(/^[*✓✔●○•\s]+/, '').split(/\s{2,}|\s+→\s+|\s+->\s+/)[0]?.trim();
-    if (candidate && PROFILE_NAME.test(candidate) && !/^(active|default profile|none)$/i.test(candidate)) profiles.add(candidate);
-  }
-  return [...profiles].sort((a, b) => a.localeCompare(b));
+type CloudflareIdentity = { authenticated?: boolean; email?: string; profile?: { name?: string; source?: string }; authSource?: string };
+
+export function parseCloudflareProfiles(output: string): string[] {
+  try {
+    const value: unknown = JSON.parse(output);
+    const profiles = Array.isArray(value)
+      ? value
+      : value && typeof value === 'object' && 'profiles' in value && Array.isArray((value as { profiles?: unknown }).profiles)
+        ? (value as { profiles: unknown[] }).profiles
+        : [];
+    return [...new Set(profiles.flatMap((entry) => {
+      if (!entry || typeof entry !== 'object' || !('name' in entry)) return [];
+      const name = (entry as { name?: unknown }).name;
+      return typeof name === 'string' && name !== 'default' && PROFILE_NAME.test(name) ? [name] : [];
+    }))].sort((a, b) => a.localeCompare(b));
+  } catch { return []; }
 }
 
 export class CloudflareAdapter implements ToolAdapter {
   readonly name = 'cloudflare';
-  private readonly executable = 'wrangler';
+  private readonly executable = 'cf';
   private readonly require = createRequire(import.meta.url);
   private readonly store = new ProfileStore();
 
   private run(args: string[], options: any = {}): any {
     try {
-      const packagePath = this.require.resolve('wrangler/package.json');
-      const cliPath = join(dirname(packagePath), 'bin', 'wrangler.js');
+      const packagePath = this.require.resolve('cf/package.json');
+      const cliPath = join(dirname(packagePath), 'bin', 'cf');
       return spawnSync(process.execPath, [cliPath, ...args], options);
     } catch {
       return spawnCli(this.executable, args, options);
     }
   }
   detect(): boolean { return this.run(['--version'], { stdio: 'ignore' }).status === 0; }
-  async hasAuthentication(): Promise<boolean> { return (await this.listProfiles()).length > 0 || (await this.verify()).ok; }
+  private async nativeProfiles(): Promise<string[]> {
+    const result = this.run(['auth', 'list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return result.status === 0 ? parseCloudflareProfiles(result.stdout || '') : [];
+  }
+  private async identity(): Promise<CloudflareIdentity | undefined> {
+    const result = this.run(['auth', 'whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    if (result.status !== 0) return undefined;
+    try {
+      const value: unknown = JSON.parse(result.stdout);
+      return value && typeof value === 'object' ? value as CloudflareIdentity : undefined;
+    } catch { return undefined; }
+  }
+  async hasAuthentication(): Promise<boolean> { return (await this.nativeProfiles()).length > 0 || Boolean((await this.identity())?.authenticated); }
   async login(): Promise<void> {
-    const result = this.run(['login'], { stdio: 'inherit' });
+    const result = this.run(['auth', 'login'], { stdio: 'inherit' });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Cloudflare login exited with code ${result.status ?? 'unknown'}`);
   }
@@ -44,35 +64,61 @@ export class CloudflareAdapter implements ToolAdapter {
   async reauthenticateProfile(profileName: string): Promise<void> {
     const result = this.run(['auth', 'create', profileName], { stdio: 'inherit' });
     if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`Could not create Cloudflare profile "${profileName}" (exit code ${result.status ?? 'unknown'}). Update the Cloudflare CLI if profile management is unsupported.`);
+    if (result.status !== 0) throw new Error(`Could not create Cloudflare profile "${profileName}" (exit code ${result.status ?? 'unknown'}).`);
   }
   detectedProfilePrompt(profileName: string): string {
-    return `An active Cloudflare session was detected, but it is not a named profile. Create profile "${profileName}" now? This starts Cloudflare authorization.`;
+    return `An active Cloudflare sign-in was detected. Add it as the "${profileName}" profile?`;
   }
-  unprofiledAuthHint(): string { return 'Run "accounts detect" to create a named Cloudflare profile.'; }
+  unprofiledAuthHint(): string { return 'Run "accounts detect" to add your Cloudflare sign-in as a named profile.'; }
   async saveDetectedProfile(profileName: string): Promise<void> {
-    if (process.env.CLOUDFLARE_API_TOKEN || (process.env.CLOUDFLARE_API_KEY && process.env.CLOUDFLARE_EMAIL)) {
-      throw new Error('Cloudflare API environment credentials override named profiles. Unset them before creating a profile.');
+    if (process.env.CLOUDFLARE_API_TOKEN) throw new Error('CLOUDFLARE_API_TOKEN overrides Cloudflare profiles. Unset it before saving a profile.');
+    const current = await this.identity();
+    const named = await this.nativeProfiles();
+    if (current?.authenticated && current.profile?.name === 'default' && !named.includes(profileName)) {
+      await this.store.save(this.name, profileName, Buffer.from(DEFAULT_ALIAS));
+      await this.store.setActive(this.name, profileName);
+      return;
     }
     await this.loginProfile(profileName);
     await this.saveProfile(profileName);
   }
-  private parseProfiles(output: string): string[] { return parseWranglerProfiles(output); }
   async listProfiles(): Promise<string[]> {
-    const result = this.run(['auth', 'list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    const nativeProfiles = result.status === 0 ? this.parseProfiles(result.stdout || '') : [];
-    const saved = await this.store.list(this.name);
-    return [...new Set([...nativeProfiles, ...saved])].sort((a, b) => a.localeCompare(b));
+    return [...new Set([...await this.nativeProfiles(), ...await this.store.list(this.name)])].sort((a, b) => a.localeCompare(b));
   }
   async saveProfile(profileName: string): Promise<void> {
-    if (!(await this.listProfiles()).includes(profileName)) throw new Error(`Cloudflare profile "${profileName}" was not found. Create it with "accounts new cloudflare".`);
-    if (process.env.CLOUDFLARE_API_TOKEN || (process.env.CLOUDFLARE_API_KEY && process.env.CLOUDFLARE_EMAIL)) throw new Error('Cloudflare API environment credentials override named profiles. Unset them before saving a profile.');
-    await this.store.save(this.name, profileName, Buffer.alloc(0));
-    await this.activateProfile(profileName);
+    if (process.env.CLOUDFLARE_API_TOKEN) throw new Error('CLOUDFLARE_API_TOKEN overrides Cloudflare profiles. Unset it before saving a profile.');
+    const named = await this.nativeProfiles();
+    if (named.includes(profileName)) {
+      await this.store.save(this.name, profileName, Buffer.from(NAMED_PROFILE));
+      await this.activateProfile(profileName);
+      return;
+    }
+    const current = await this.identity();
+    if (profileName === 'main' && current?.authenticated && current.profile?.name === 'default') {
+      await this.store.save(this.name, profileName, Buffer.from(DEFAULT_ALIAS));
+      await this.store.setActive(this.name, profileName);
+      return;
+    }
+    throw new Error(`Cloudflare profile "${profileName}" was not found. Create it with "accounts new cloudflare".`);
   }
   async activateProfile(profileName: string): Promise<void> {
-    if (!(await this.listProfiles()).includes(profileName)) throw new Error(`Cloudflare profile "${profileName}" was not found. Create it with "accounts new cloudflare".`);
     if (process.env.CLOUDFLARE_API_TOKEN) throw new Error('CLOUDFLARE_API_TOKEN overrides Cloudflare profiles. Unset it before switching.');
+    const named = await this.nativeProfiles();
+    const savedState = await this.store.read(this.name, profileName);
+    const useDefault = profileName === 'main' && savedState?.toString() === DEFAULT_ALIAS;
+    if (!named.includes(profileName) && !useDefault) throw new Error(`Cloudflare profile "${profileName}" was not found. Create it with "accounts new cloudflare".`);
+    const envProfile = process.env.CLOUDFLARE_AUTH_PROFILE;
+    if (envProfile && envProfile !== profileName && !(useDefault && envProfile === 'default')) throw new Error(`CLOUDFLARE_AUTH_PROFILE=${envProfile} overrides the selected profile. Clear it or set it to ${profileName}.`);
+    if (useDefault) {
+      const current = await this.identity();
+      if (current?.profile?.name !== 'default') {
+        const result = this.run(['auth', 'deactivate'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error(firstCliErrorLine(result.stderr || '', result.stdout || '', `Could not restore the default Cloudflare profile (exit code ${result.status ?? 'unknown'}).`));
+      }
+      await this.store.setActive(this.name, profileName);
+      return;
+    }
     const result = this.run(['auth', 'activate', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(firstCliErrorLine(result.stderr || '', result.stdout || '', `Cloudflare profile activation failed with code ${result.status ?? 'unknown'}`));
@@ -80,34 +126,45 @@ export class CloudflareAdapter implements ToolAdapter {
   }
   switchHint(profileName: string): string { return `Cloudflare profile "${profileName}" is active for the current directory and its descendants.`; }
   async getCurrentProfile(): Promise<string | undefined> {
+    const envProfile = process.env.CLOUDFLARE_AUTH_PROFILE;
+    if (envProfile === 'default' && (await this.store.read(this.name, 'main'))?.toString() === DEFAULT_ALIAS) return 'main';
+    if (envProfile && (await this.listProfiles()).includes(envProfile)) return envProfile;
     const active = await this.store.getActive(this.name);
-    return active && (await this.listProfiles()).includes(active) ? active : undefined;
+    if (active && (await this.listProfiles()).includes(active)) return active;
+    const current = await this.identity();
+    if (current?.authenticated && current.profile?.name === 'default' && (await this.store.read(this.name, 'main'))?.toString() === DEFAULT_ALIAS) return 'main';
+    return current?.authenticated && current.profile?.name && (await this.listProfiles()).includes(current.profile.name) ? current.profile.name : undefined;
   }
   async removeProfile(profileName: string): Promise<void> {
+    const savedState = await this.store.read(this.name, profileName);
+    if (savedState?.toString() === DEFAULT_ALIAS) {
+      await this.store.remove(this.name, profileName);
+      if (await this.store.getActive(this.name) === profileName) await this.store.setActive(this.name, undefined);
+      return;
+    }
     const result = this.run(['auth', 'delete', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(firstCliErrorLine(result.stderr || '', result.stdout || '', `Cloudflare profile removal failed with code ${result.status ?? 'unknown'}`));
     await this.store.remove(this.name, profileName);
     if (await this.store.getActive(this.name) === profileName) await this.store.setActive(this.name, undefined);
   }
-  async getCurrentIdentity(): Promise<string | undefined> {
-    const result = this.run(['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return result.status === 0 ? result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) : undefined;
-  }
+  async getCurrentIdentity(): Promise<string | undefined> { return (await this.identity())?.profile?.name; }
   async getCredentialDiagnostic(): Promise<CredentialDiagnostic> {
-    const active = await this.getCurrentProfile();
     if (process.env.CLOUDFLARE_API_TOKEN) return { source: 'CLOUDFLARE_API_TOKEN', warning: 'CLOUDFLARE_API_TOKEN overrides Cloudflare profiles.' };
-    if (process.env.CLOUDFLARE_API_KEY && process.env.CLOUDFLARE_EMAIL) return { source: 'CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL', warning: 'Cloudflare API key environment variables override named profiles.' };
+    const active = await this.getCurrentProfile();
+    if (process.env.CLOUDFLARE_AUTH_PROFILE) return { source: 'CLOUDFLARE_AUTH_PROFILE', warning: 'CLOUDFLARE_AUTH_PROFILE overrides directory profile selection.' };
     return { source: active ? `Cloudflare CLI profile (${active})` : 'Cloudflare CLI profile store' };
   }
   async verify(): Promise<VerificationResult> {
-    const result = this.run(['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = this.run(['auth', 'whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.error) return { ok: false, message: result.error.message };
-    if (result.status === 0) {
-      const identity = (result.stdout || '').trim().split(/\r?\n/).filter(Boolean).at(-1);
-      return { ok: true, identity, message: identity ? `Authenticated with Cloudflare as ${identity}` : 'Cloudflare authentication check succeeded.' };
-    }
-    return { ok: false, message: firstCliErrorLine(result.stderr || '', result.stdout || '', `Cloudflare authentication check failed with code ${result.status ?? 'unknown'}`) };
+    if (result.status !== 0) return { ok: false, message: firstCliErrorLine(result.stderr || '', result.stdout || '', `Cloudflare authentication check failed with code ${result.status ?? 'unknown'}`) };
+    try {
+      const status = JSON.parse(result.stdout) as CloudflareIdentity;
+      if (status.authenticated !== true) return { ok: false, message: 'Cloudflare CLI reports no authenticated session.' };
+      const identity = status.profile?.name;
+      return { ok: true, identity, message: identity ? `Authenticated Cloudflare profile "${identity}".` : 'Cloudflare authentication verified.' };
+    } catch { return { ok: false, message: 'Cloudflare CLI returned invalid authentication status.' }; }
   }
   async getVersion(): Promise<string | undefined> {
     const result = this.run(['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
