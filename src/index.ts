@@ -15,7 +15,7 @@ const adapters: ToolAdapter[] = [new SupabaseAdapter(), new VercelAdapter(), new
 const byName = new Map(adapters.map((adapter) => [adapter.name, adapter]));
 const store = new ProfileStore();
 const program = new Command();
-program.name('accounts').description('Manage accounts for developer command-line tools').version('1.0.3');
+program.name('accounts').description('Manage accounts for developer command-line tools').version('1.0.4-dev.0');
 program.action(async () => {
   if (!(await store.hasConfig())) await initialize();
   else await showStatus();

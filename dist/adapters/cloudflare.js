@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { ProfileStore } from '../lib/store.js';
 import { firstCliErrorLine, spawnCli } from './base.js';
 const PROFILE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -6,7 +9,7 @@ export function parseWranglerProfiles(output) {
     const profiles = new Set();
     for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed || /^(profiles?|directories|bindings?|name|wrangler\b|authentication\b|no\b|─+|┌|└|├|┬|┴|┼)/i.test(trimmed))
+        if (!trimmed || /^(profiles?|directories|bindings?|name|wrangler\b|authentication\b|no\b|─+|┌|└|├|┬|┴|┼)/i.test(trimmed) || /wrangler login|run .*get started/i.test(trimmed))
             continue;
         const candidate = trimmed.replace(/^[*✓✔●○•\s]+/, '').split(/\s{2,}|\s+→\s+|\s+->\s+/)[0]?.trim();
         if (candidate && PROFILE_NAME.test(candidate) && !/^(active|default profile|none)$/i.test(candidate))
@@ -17,11 +20,22 @@ export function parseWranglerProfiles(output) {
 export class CloudflareAdapter {
     name = 'cloudflare';
     executable = 'wrangler';
+    require = createRequire(import.meta.url);
     store = new ProfileStore();
-    detect() { return spawnCli(this.executable, ['--version'], { stdio: 'ignore' }).status === 0; }
+    run(args, options = {}) {
+        try {
+            const packagePath = this.require.resolve('wrangler/package.json');
+            const cliPath = join(dirname(packagePath), 'bin', 'wrangler.js');
+            return spawnSync(process.execPath, [cliPath, ...args], options);
+        }
+        catch {
+            return spawnCli(this.executable, args, options);
+        }
+    }
+    detect() { return this.run(['--version'], { stdio: 'ignore' }).status === 0; }
     async hasAuthentication() { return (await this.listProfiles()).length > 0 || (await this.verify()).ok; }
     async login() {
-        const result = spawnCli(this.executable, ['login'], { stdio: 'inherit' });
+        const result = this.run(['login'], { stdio: 'inherit' });
         if (result.error)
             throw result.error;
         if (result.status !== 0)
@@ -29,7 +43,7 @@ export class CloudflareAdapter {
     }
     async loginProfile(profileName) { await this.reauthenticateProfile(profileName); }
     async reauthenticateProfile(profileName) {
-        const result = spawnCli(this.executable, ['auth', 'create', profileName], { stdio: 'inherit' });
+        const result = this.run(['auth', 'create', profileName], { stdio: 'inherit' });
         if (result.error)
             throw result.error;
         if (result.status !== 0)
@@ -37,7 +51,7 @@ export class CloudflareAdapter {
     }
     parseProfiles(output) { return parseWranglerProfiles(output); }
     async listProfiles() {
-        const result = spawnCli(this.executable, ['auth', 'list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const result = this.run(['auth', 'list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         const nativeProfiles = result.status === 0 ? this.parseProfiles(result.stdout || '') : [];
         const saved = await this.store.list(this.name);
         return [...new Set([...nativeProfiles, ...saved])].sort((a, b) => a.localeCompare(b));
@@ -53,7 +67,7 @@ export class CloudflareAdapter {
             throw new Error(`Wrangler profile "${profileName}" was not found. Create it with "wrangler auth create ${profileName}".`);
         if (process.env.CLOUDFLARE_API_TOKEN)
             throw new Error('CLOUDFLARE_API_TOKEN overrides Wrangler profiles. Unset it before switching.');
-        const result = spawnCli(this.executable, ['auth', 'activate', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const result = this.run(['auth', 'activate', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         if (result.error)
             throw result.error;
         if (result.status !== 0)
@@ -66,7 +80,7 @@ export class CloudflareAdapter {
         return active && (await this.listProfiles()).includes(active) ? active : undefined;
     }
     async removeProfile(profileName) {
-        const result = spawnCli(this.executable, ['auth', 'delete', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const result = this.run(['auth', 'delete', profileName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         if (result.error)
             throw result.error;
         if (result.status !== 0)
@@ -76,16 +90,19 @@ export class CloudflareAdapter {
             await this.store.setActive(this.name, undefined);
     }
     async getCurrentIdentity() {
-        const result = spawnCli(this.executable, ['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        const result = this.run(['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
         return result.status === 0 ? result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) : undefined;
     }
     async getCredentialDiagnostic() {
         const active = await this.getCurrentProfile();
-        const warning = process.env.CLOUDFLARE_API_TOKEN ? 'CLOUDFLARE_API_TOKEN overrides Wrangler named profiles.' : undefined;
-        return { source: active ? `Wrangler native profile (${active})` : 'Wrangler native profile store', warning };
+        if (process.env.CLOUDFLARE_API_TOKEN)
+            return { source: 'CLOUDFLARE_API_TOKEN', warning: 'CLOUDFLARE_API_TOKEN overrides Wrangler named profiles.' };
+        if (process.env.CLOUDFLARE_API_KEY && process.env.CLOUDFLARE_EMAIL)
+            return { source: 'CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL', warning: 'Cloudflare API key environment variables override Wrangler named profiles.' };
+        return { source: active ? `Wrangler native profile (${active})` : 'Wrangler native profile store' };
     }
     async verify() {
-        const result = spawnCli(this.executable, ['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const result = this.run(['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         if (result.error)
             return { ok: false, message: result.error.message };
         if (result.status === 0) {
@@ -95,7 +112,7 @@ export class CloudflareAdapter {
         return { ok: false, message: firstCliErrorLine(result.stderr || '', result.stdout || '', `wrangler whoami exited with ${result.status ?? 'unknown'}`) };
     }
     async getVersion() {
-        const result = spawnCli(this.executable, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        const result = this.run(['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
         return result.status === 0 ? result.stdout.trim().split(/\r?\n/)[0] : undefined;
     }
 }

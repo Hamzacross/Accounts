@@ -3,7 +3,9 @@ export declare function parseWranglerProfiles(output: string): string[];
 export declare class CloudflareAdapter implements ToolAdapter {
     readonly name = "cloudflare";
     private readonly executable;
+    private readonly require;
     private readonly store;
+    private run;
     detect(): boolean;
     hasAuthentication(): Promise<boolean>;
     login(): Promise<void>;

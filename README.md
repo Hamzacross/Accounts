@@ -18,6 +18,8 @@ npm install -g accounts-cli
 npx accounts-cli
 ```
 
+Requires Node.js 22.19 or newer. Wrangler is installed as a dependency; `accounts` uses that bundled CLI when a global `wrangler` is unavailable.
+
 On first launch, `accounts` detects supported CLIs and offers to save an existing authenticated session. Create another profile with `accounts new`.
 
 ## Preview
