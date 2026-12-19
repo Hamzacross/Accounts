@@ -128,10 +128,32 @@ test('CLI error extraction skips the Vercel version banner and retains the actua
   assert.equal(firstCliErrorLine('Vercel CLI 65.9.0 (Node.js 26.6.0)', '> Logged out.\n> Run vercel login.', 'fallback'), '> Logged out.');
 });
 
-test('expiration matcher recognizes auth failures but does not prompt for unrelated errors', () => {
+test('expiration matcher recognizes invalid Vercel tokens and other auth failures but ignores unrelated errors', () => {
   assert.equal(looksLikeExpiredCredential('> Logged out.'), true);
   assert.equal(looksLikeExpiredCredential('Invalid JWT: token expired'), true);
+  assert.equal(looksLikeExpiredCredential('The specified token is not valid. Use `vercel login` to generate a new token.'), true);
   assert.equal(looksLikeExpiredCredential('Could not connect to the service'), false);
+});
+
+test('invalid Vercel profile token prompts for re-authentication and refreshes that profile', async () => {
+  const vercel = mockAdapter('vercel', ['M.Medhat', 'Main'], 'Main');
+  const { ui, confirmMessages, spinnerCalls } = fakeUI([], [true]);
+  const previousExitCode = process.exitCode;
+  let attempts = 0;
+  vercel.adapter.verify = async () => {
+    vercel.calls.push('verify');
+    attempts += 1;
+    return attempts === 1
+      ? { ok: false, message: 'The specified token is not valid. Use `vercel login` to generate a new token.' }
+      : { ok: true, identity: 'refreshed-account', message: 'verified' };
+  };
+  try {
+    await runSwitch([vercel.adapter], 'vercel', 'M.Medhat', false, ui);
+    assert.deepEqual(vercel.calls, ['activate:M.Medhat', 'verify', 'login', 'save:M.Medhat', 'verify']);
+    assert.deepEqual(confirmMessages, ["Saved token for 'M.Medhat' appears expired or invalid. Re-authenticate 'M.Medhat' now?"]);
+    assert.match(spinnerCalls.at(-1) ?? '', /Re-authenticated vercel profile "M\.Medhat" — verified active session/);
+    assert.equal(process.exitCode, previousExitCode);
+  } finally { process.exitCode = previousExitCode; }
 });
 
 test('tool selection excludes tools with no saved profiles', async () => {

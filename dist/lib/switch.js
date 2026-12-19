@@ -100,5 +100,5 @@ export async function runSwitch(adapters, toolName, profileName, auto = false, u
     }
 }
 export function looksLikeExpiredCredential(message) {
-    return /logged out|not logged in|unauthori[sz]ed|invalid (?:access )?token|invalidclienttokenid|expiredtoken|token (?:has )?(?:expired|revoked|invalid)|expired token|revoked token|invalid jwt|jwt expired|sso session expired|authentication required|login required|session expired/i.test(message);
+    return /logged out|not logged in|unauthori[sz]ed|invalid (?:access )?token|token (?:is not valid|not valid)|(?:specified|provided) token is not valid|invalidclienttokenid|expiredtoken|token (?:has )?(?:expired|revoked|invalid)|expired token|revoked token|invalid jwt|jwt expired|sso session expired|authentication required|login required|session expired/i.test(message);
 }
