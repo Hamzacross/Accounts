@@ -54,12 +54,13 @@ export async function runSwitch(adapters, toolName, profileName, auto = false, u
             const identity = verification.identity ? ` (${verification.identity})` : '';
             const hint = adapter.switchHint ? ` ${adapter.switchHint(selected)}` : '';
             spinner.stop(`Switched ${adapter.name} to "${selected}" — verified active session${identity}.${hint}`);
+            return true;
         }
         else {
             spinner.stop(`Switched to "${selected}", but verification failed: ${verification.message}`, 2);
             if (!looksLikeExpiredCredential(verification.message)) {
                 process.exitCode = 1;
-                return;
+                return false;
             }
             const refresh = await ui.confirm({
                 message: `Saved token for '${selected}' appears expired or invalid. Re-authenticate '${selected}' now?`,
@@ -69,7 +70,7 @@ export async function runSwitch(adapters, toolName, profileName, auto = false, u
             });
             if (ui.isCancel(refresh) || !refresh) {
                 process.exitCode = 1;
-                return;
+                return false;
             }
             const refreshSpinner = ui.spinner();
             refreshSpinner.start(`Re-authenticating ${adapter.name} profile "${selected}"...`);
@@ -83,20 +84,23 @@ export async function runSwitch(adapters, toolName, profileName, auto = false, u
                 if (!retried.ok) {
                     refreshSpinner.stop(`Re-authentication completed, but verification failed: ${retried.message}`, 2);
                     process.exitCode = 1;
-                    return;
+                    return false;
                 }
                 const identity = retried.identity ? ` (${retried.identity})` : '';
                 refreshSpinner.stop(`Re-authenticated ${adapter.name} profile "${selected}" — verified active session${identity}.`);
+                return true;
             }
             catch (error) {
                 refreshSpinner.stop(`Re-authentication failed for "${selected}": ${error.message}`, 2);
                 process.exitCode = 1;
+                return false;
             }
         }
     }
     catch (error) {
         spinner.stop(`Failed to switch ${adapter.name} to "${selected}": ${error.message}`, 2);
         process.exitCode = 1;
+        return false;
     }
 }
 export function looksLikeExpiredCredential(message) {

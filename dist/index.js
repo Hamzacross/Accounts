@@ -9,9 +9,12 @@ import { ProfileStore, validateProfileName } from './lib/store.js';
 import { runSwitch } from './lib/switch.js';
 import { runRemove } from './lib/remove.js';
 import { renderStatus } from './lib/status.js';
+import { PackageStore } from './lib/packages.js';
+import { runPackageEdit, runPackageList, runPackageNew, runPackageRemove, runPackageSwitch } from './lib/package-commands.js';
 const adapters = [new SupabaseAdapter(), new VercelAdapter(), new CloudflareAdapter(), new AwsAdapter()];
 const byName = new Map(adapters.map((adapter) => [adapter.name, adapter]));
 const store = new ProfileStore();
+const packageStore = new PackageStore();
 const program = new Command();
 program.name('accounts').description('Manage accounts for developer command-line tools').version('1.0.4-dev.0');
 program.action(async () => {
@@ -129,11 +132,17 @@ program.command('doctor').description('Diagnose CLI availability and credential 
 });
 program.command('status').alias('list').description('Show installed tools, saved profiles, and credential backends').action(async () => showStatus());
 program.command('remove [tool] [profile]').description('Remove a saved profile; choose a tool/profile interactively when omitted').action(async (tool, profile) => runRemove(adapters, tool, profile));
-program.command('switch [tool] [profile]').description('Switch a saved account profile; choose a tool/profile interactively when omitted').option('--auto', 'Toggle between exactly two saved profiles').action(async (tool, profile, options = {}) => runSwitch(adapters, tool, profile, Boolean(options.auto)));
+program.command('switch [tool] [profile]').description('Switch a saved account profile; choose a tool/profile interactively when omitted').option('--auto', 'Toggle between exactly two saved profiles').action(async (tool, profile, options = {}) => { await runSwitch(adapters, tool, profile, Boolean(options.auto)); });
+const packageCommand = program.command('package').description('Manage packages that switch profiles across tools together').action(async () => runPackageList(adapters, packageStore));
+packageCommand.command('new [name]').description('Create a package by selecting tools and profiles').action(async (name) => runPackageNew(adapters, packageStore, name));
+packageCommand.command('list').description('List saved packages and their profiles').action(async () => runPackageList(adapters, packageStore));
+packageCommand.command('remove [name]').description('Remove a saved package without touching profiles or credentials').action(async (name) => runPackageRemove(packageStore, name));
+packageCommand.command('edit [name]').description('Edit the tools and profiles in a saved package').action(async (name) => runPackageEdit(adapters, packageStore, name));
+packageCommand.command('switch [name]').description('Switch every profile in a saved package').action(async (name) => runPackageSwitch(adapters, packageStore, name));
 for (const adapter of adapters) {
     const tool = program.command(adapter.name).description(`Manage ${adapter.name} accounts`);
     tool.command('login').description('Log in through the native CLI and save the session as a profile').action(async () => createProfile(adapter));
-    tool.command('switch [profile]').description('Switch account profile').option('--auto', 'Toggle between exactly two saved profiles').action(async (profile, options) => runSwitch([adapter], adapter.name, profile, Boolean(options.auto)));
+    tool.command('switch [profile]').description('Switch account profile').option('--auto', 'Toggle between exactly two saved profiles').action(async (profile, options) => { await runSwitch([adapter], adapter.name, profile, Boolean(options.auto)); });
     tool.command('verify').description('Verify the active native CLI identity without changing credentials').action(async () => {
         if (!adapter.detect())
             throw new Error(`${adapter.name} CLI was not found on PATH.`);

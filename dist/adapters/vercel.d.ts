@@ -46,6 +46,9 @@ export declare class VercelAdapter extends FileStateAdapter {
     private findConfigFile;
     protected exportState(): Promise<Buffer | undefined>;
     saveProfile(profileName: string): Promise<void>;
+    private authIdentity;
+    private syncActiveProfileSnapshot;
+    activateProfile(profileName: string): Promise<void>;
     private decodeProfile;
     protected importState(state: Buffer): Promise<void>;
     private readTokenFromBuffer;

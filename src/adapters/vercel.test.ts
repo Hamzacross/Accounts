@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ProfileStore } from '../lib/store.js';
 import { VercelAdapter } from './vercel.js';
 
 const ENV_KEYS = ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'ACCOUNTS_HOME'] as const;
@@ -35,6 +36,12 @@ async function withVercelFixture(run: (adapter: VercelAdapter, directories: stri
 }
 
 const jsonBytes = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8');
+
+async function storedVercelAuth(profileName: string): Promise<{ token: string; refreshToken?: string; userId?: string }> {
+  const state = await new ProfileStore().read('vercel', profileName);
+  const snapshot = JSON.parse(state!.toString('utf8')) as { auth: string };
+  return JSON.parse(Buffer.from(snapshot.auth, 'base64').toString('utf8')) as { token: string; refreshToken?: string; userId?: string };
+}
 
 test('Vercel discovers the newest valid auth file and captures/restores auth plus config to all existing data dirs', async () => {
   await withVercelFixture(async (adapter, directories, root) => {
@@ -75,6 +82,52 @@ test('Vercel discovers the newest valid auth file and captures/restores auth plu
     assert.equal(await adapter.getCurrentProfile(), 'work');
     const backupFiles = await readdir(join(root, 'accounts', 'backups', 'vercel'));
     assert.ok(backupFiles.length >= 2);
+  });
+});
+
+test('Vercel captures rotated tokens from the active profile before switching away', async () => {
+  await withVercelFixture(async (adapter, directories) => {
+    const writeAllAuth = async (value: Record<string, unknown>) => {
+      for (const directory of directories) {
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, 'auth.json'), jsonBytes(value));
+      }
+    };
+    await writeAllAuth({ token: 'fixture-a-token', userId: 'fixture-user-a', refreshToken: 'fixture-a-refresh', expiresAt: 1 });
+    await adapter.saveProfile('a');
+    await writeAllAuth({ token: 'fixture-b-token', userId: 'fixture-user-b', refreshToken: 'fixture-b-refresh', expiresAt: 1 });
+    await adapter.saveProfile('b');
+    // Simulate Vercel CLI refreshing the active profile's expiring token.
+    await writeAllAuth({ token: 'fixture-b-refreshed', userId: 'fixture-user-b', refreshToken: 'fixture-b-rotated', expiresAt: 9999999999 });
+    await adapter.activateProfile('a');
+    const savedB = await storedVercelAuth('b');
+    assert.equal(savedB.token, 'fixture-b-refreshed');
+    assert.equal(savedB.refreshToken, 'fixture-b-rotated');
+    await adapter.activateProfile('b');
+    const liveAuth = JSON.parse(await readFile(join(directories[0]!, 'auth.json'), 'utf8')) as { token: string; refreshToken: string };
+    assert.equal(liveAuth.token, 'fixture-b-refreshed');
+    assert.equal(liveAuth.refreshToken, 'fixture-b-rotated');
+  });
+});
+
+test('Vercel does not save another account over the active profile snapshot', async () => {
+  await withVercelFixture(async (adapter, directories) => {
+    const [first] = directories as [string, string];
+    await Promise.all(directories.map((directory) => mkdir(directory, { recursive: true })));
+    const writeAllAuth = async (value: Record<string, unknown>) => {
+      for (const directory of directories) await writeFile(join(directory, 'auth.json'), jsonBytes(value));
+    };
+    await writeAllAuth({ token: 'fixture-a-token', userId: 'fixture-user-a', refreshToken: 'fixture-a-refresh' });
+    await adapter.saveProfile('a');
+    await writeAllAuth({ token: 'fixture-b-token', userId: 'fixture-user-b', refreshToken: 'fixture-b-refresh' });
+    await adapter.saveProfile('b');
+    await writeAllAuth({ token: 'fixture-other-token', userId: 'fixture-other-user', refreshToken: 'fixture-other-refresh' });
+    await adapter.activateProfile('a');
+    const savedB = await storedVercelAuth('b');
+    assert.equal(savedB.token, 'fixture-b-token');
+    assert.equal(savedB.refreshToken, 'fixture-b-refresh');
+    const liveAuth = JSON.parse(await readFile(join(first, 'auth.json'), 'utf8')) as { token: string };
+    assert.equal(liveAuth.token, 'fixture-a-token');
   });
 });
 

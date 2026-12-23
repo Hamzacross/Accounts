@@ -15,7 +15,7 @@
     "prebuild": "node scripts/clean-dist.js",
     "build": "tsc",
     "accounts": "node dist/index.js",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/lib/store.test.js dist-test/lib/switch.test.js dist-test/lib/remove.test.js dist-test/lib/status.test.js dist-test/adapters/supabase.test.js dist-test/adapters/vercel.test.js dist-test/adapters/aws.test.js dist-test/adapters/cloudflare.test.js dist-test/adapters/windows-credential.test.js",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/lib/store.test.js dist-test/lib/packages.test.js dist-test/lib/package-commands.test.js dist-test/lib/switch.test.js dist-test/lib/remove.test.js dist-test/lib/status.test.js dist-test/adapters/supabase.test.js dist-test/adapters/vercel.test.js dist-test/adapters/aws.test.js dist-test/adapters/cloudflare.test.js dist-test/adapters/windows-credential.test.js",
     "prepublishOnly": "npm run build"
   },
   "keywords": [

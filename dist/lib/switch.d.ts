@@ -19,6 +19,6 @@ export interface SwitchUI {
     }): Promise<boolean | symbol>;
     spinner(): ReturnType<typeof p.spinner>;
 }
-export declare function runSwitch(adapters: ToolAdapter[], toolName?: string, profileName?: string, auto?: boolean, ui?: SwitchUI): Promise<void>;
+export declare function runSwitch(adapters: ToolAdapter[], toolName?: string, profileName?: string, auto?: boolean, ui?: SwitchUI): Promise<boolean>;
 export declare function looksLikeExpiredCredential(message: string): boolean;
 export {};

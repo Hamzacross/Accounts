@@ -163,6 +163,41 @@ export class VercelAdapter extends FileStateAdapter {
     await this.store.setActive(this.name, profileName);
   }
 
+  private authIdentity(auth: Buffer | undefined): string | undefined {
+    if (!auth) return undefined;
+    try {
+      const parsed = JSON.parse(auth.toString('utf8')) as { userId?: unknown; cachedUser?: { email?: unknown }; email?: unknown };
+      if (typeof parsed.userId === 'string' && parsed.userId) return `user:${parsed.userId}`;
+      const email = typeof parsed.cachedUser?.email === 'string' ? parsed.cachedUser.email : typeof parsed.email === 'string' ? parsed.email : undefined;
+      return email ? `email:${email}` : undefined;
+    } catch { return undefined; }
+  }
+
+  private async syncActiveProfileSnapshot(): Promise<void> {
+    const active = await this.store.getActive(this.name);
+    if (!active) return;
+    const stored = await this.store.read(this.name, active);
+    if (!stored) return;
+    let storedSnapshot: VercelProfile;
+    try { storedSnapshot = this.decodeProfile(stored); } catch { return; }
+    const storedIdentity = this.authIdentity(Buffer.from(storedSnapshot.auth, 'base64'));
+    if (!storedIdentity) return;
+    const live = await this.exportState();
+    if (!live || live.equals(stored)) return;
+    let liveSnapshot: VercelProfile;
+    try { liveSnapshot = this.decodeProfile(live); } catch { return; }
+    const liveIdentity = this.authIdentity(Buffer.from(liveSnapshot.auth, 'base64'));
+    if (!liveIdentity || liveIdentity !== storedIdentity) return;
+    await this.store.save(this.name, active, live);
+  }
+
+  async activateProfile(profileName: string): Promise<void> {
+    // Vercel CLI rotates access and refresh tokens in auth.json. Capture those
+    // refreshed credentials before switching overwrites the active file.
+    await this.syncActiveProfileSnapshot();
+    await super.activateProfile(profileName);
+  }
+
   private decodeProfile(state: Buffer): VercelProfile {
     try {
       const parsed: unknown = JSON.parse(state.toString('utf8'));
@@ -254,6 +289,8 @@ export class VercelAdapter extends FileStateAdapter {
     const out = spawnCli(this.executable, ['whoami'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (out.error) return { ok: false, message: out.error.message };
     if (out.status === 0) {
+      // A successful whoami may have refreshed an expired access token.
+      await this.syncActiveProfileSnapshot();
       const identity = (out.stdout || '').trim() || undefined;
       return { ok: true, identity, message: identity ? `Authenticated as ${identity}` : 'vercel whoami succeeded.' };
     }
